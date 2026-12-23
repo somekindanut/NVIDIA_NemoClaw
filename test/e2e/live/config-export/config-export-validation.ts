@@ -103,10 +103,22 @@ const ExportAgentSchema = Type.Object(
       Type.Object({ method: Type.Literal("api-key") }, { additionalProperties: false }),
     ),
     integrationRefs: Type.Optional(
-      Type.Array(Type.Union([Type.Literal("brave-search"), Type.Literal("tavily-search")]), {
-        minItems: 1,
-        maxItems: 1,
-      }),
+      Type.Array(
+        Type.Union(
+          (
+            [
+              "brave-search",
+              "tavily-search",
+              "telegram",
+              "discord",
+              "slack",
+              "slack-app",
+              "teams",
+            ] as const
+          ).map((name) => Type.Literal(name)),
+        ),
+        { minItems: 1, maxItems: 6, uniqueItems: true },
+      ),
     ),
   },
   { additionalProperties: false },
@@ -163,11 +175,35 @@ const ExportHarnessSettingsSchema = Type.Object(
   },
   { additionalProperties: false, minProperties: 1 },
 );
+// An export with channels also holds their native settings, which the Fabric adapters validate:
+// OpenClaw's under `channel_config` beside the plugins it loads, Hermes's for each platform.
+const MessagingSettingsSchema = Type.Union([
+  Type.Object(
+    {
+      channel_config: UnknownRecordSchema,
+      interfaces: Type.Optional(ExportInterfacesSchema),
+      plugins: Type.Optional(UnknownRecordSchema),
+      // Set with the Teams plugin, which makes OpenClaw slow to start.
+      startup_timeout_seconds: Type.Optional(Type.Literal(75)),
+    },
+    { additionalProperties: false },
+  ),
+  Type.Object(
+    {
+      platforms: UnknownRecordSchema,
+      interfaces: Type.Optional(ExportInterfacesSchema),
+      telegram: Type.Optional(UnknownRecordSchema),
+      discord: Type.Optional(UnknownRecordSchema),
+      slack: Type.Optional(UnknownRecordSchema),
+    },
+    { additionalProperties: false },
+  ),
+]);
 const ExportHarnessFields = {
   runtime: Type.Optional(
     Type.Object({ timeout_seconds: Type.Integer({ minimum: 1 }) }, { additionalProperties: false }),
   ),
-  settings: Type.Optional(ExportHarnessSettingsSchema),
+  settings: Type.Optional(Type.Union([ExportHarnessSettingsSchema, MessagingSettingsSchema])),
 };
 const ExportSandboxFields = {
   image: Type.Object(
@@ -179,12 +215,13 @@ const ExportSandboxFields = {
       {
         docker: Type.Object(
           {
+            // One read-only volume holds the search plugin and the channel plugins.
             mounts: Type.Tuple([
               Type.Object(
                 {
                   type: Type.Literal("volume"),
                   source: Type.String({
-                    pattern: `^openclaw-search-plugins-${V1ALPHA1_UUID_PATTERN.slice(1)}`,
+                    pattern: `^openclaw-plugins-${V1ALPHA1_UUID_PATTERN.slice(1)}`,
                   }),
                   target: Type.Literal("/sandbox/plugins"),
                   read_only: Type.Literal(true),
@@ -192,6 +229,21 @@ const ExportSandboxFields = {
                 { additionalProperties: false },
               ),
             ]),
+          },
+          { additionalProperties: false },
+        ),
+      },
+      { additionalProperties: false },
+    ),
+  ),
+  // The Teams webhook: the sandbox port that the gateway serves, with the caller's bearer token.
+  serviceExposures: Type.Optional(
+    Type.Object(
+      {
+        teams: Type.Object(
+          {
+            targetPort: Type.Integer({ minimum: 1, maximum: 65535 }),
+            authorizationMode: Type.Literal("BEARER_PASSTHROUGH"),
           },
           { additionalProperties: false },
         ),
@@ -213,9 +265,56 @@ const ApiRuleSchema = Type.Object(
   },
   { additionalProperties: false },
 );
+// A channel's API: Telegram sends its token in the request path, Discord in a header and in its
+// gateway's WebSocket messages, which takes no request rules.
+const MessagingApiSchema = Type.Object(
+  {
+    kind: Type.Literal("api"),
+    endpoints: Type.Array(NonEmptyStringSchema, { minItems: 1, maxItems: 2 }),
+    credential: CredentialSchema,
+    sandboxEnv: NonEmptyStringSchema,
+    authStyle: Type.Union([Type.Literal("header"), Type.Literal("pathSubtree")]),
+    headerName: Type.Optional(NonEmptyStringSchema),
+    pathTemplate: Type.Optional(NonEmptyStringSchema),
+    rules: Type.Optional(Type.Array(ApiRuleSchema, { minItems: 1 })),
+  },
+  { additionalProperties: false },
+);
+// Slack's app token takes v1's default style, so it names none. v1 takes request rules only
+// for one endpoint, and this integration names the Socket Mode request and its two hosts.
+const SocketModeApiSchema = Type.Object(
+  {
+    kind: Type.Literal("api"),
+    endpoints: Type.Array(NonEmptyStringSchema, { minItems: 1, maxItems: 3 }),
+    credential: CredentialSchema,
+    sandboxEnv: NonEmptyStringSchema,
+  },
+  { additionalProperties: false },
+);
+// Slack's bot token and Teams's client secret take the default style too. Each integration
+// names the one host that takes the secret, so it keeps the source's request rules.
+const OneHostApiSchema = Type.Object(
+  {
+    kind: Type.Literal("api"),
+    endpoints: Type.Array(NonEmptyStringSchema, { minItems: 1, maxItems: 1 }),
+    credential: CredentialSchema,
+    sandboxEnv: NonEmptyStringSchema,
+    rules: Type.Array(ApiRuleSchema, { minItems: 1 }),
+  },
+  { additionalProperties: false },
+);
+const MessagingIntegrationFields = {
+  telegram: Type.Optional(MessagingApiSchema),
+  discord: Type.Optional(MessagingApiSchema),
+  slack: Type.Optional(OneHostApiSchema),
+  "slack-app": Type.Optional(SocketModeApiSchema),
+  teams: Type.Optional(OneHostApiSchema),
+};
 const ExportIntegrationsSchema = Type.Union([
+  Type.Object(MessagingIntegrationFields, { additionalProperties: false, minProperties: 1 }),
   Type.Object(
     {
+      ...MessagingIntegrationFields,
       "brave-search": Type.Object(
         {
           kind: Type.Literal("api"),
@@ -233,6 +332,7 @@ const ExportIntegrationsSchema = Type.Union([
   ),
   Type.Object(
     {
+      ...MessagingIntegrationFields,
       "tavily-search": Type.Object(
         {
           kind: Type.Literal("api"),

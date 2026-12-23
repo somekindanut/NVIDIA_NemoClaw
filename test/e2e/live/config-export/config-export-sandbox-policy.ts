@@ -11,7 +11,7 @@ import { isDeepStrictEqual } from "node:util";
 import YAML from "yaml";
 
 import { IMAGE_POLICY_SECTIONS } from "../../../../src/lib/domain/config/export-document.ts";
-import { hasExportExcludedMessaging } from "../../../../src/lib/domain/config/verify-export-source.ts";
+import { hasUnverifiableMessaging } from "../../../../src/lib/domain/config/verify-export-source.ts";
 import { load } from "../../../../src/lib/state/registry/persistence.ts";
 import { resultText } from "../../fixtures/clients/command.ts";
 import { expect, type E2ETargetFixtures } from "../../fixtures/e2e-test.ts";
@@ -51,8 +51,9 @@ type Mapping = Record<string, unknown>;
 type RegistryEntry = ReturnType<typeof load>["sandboxes"][string];
 
 /**
- * Export refuses a Podman sandbox, excluded messaging, and a credentialed inference route over
- * plain HTTP, such as the mock inference server. Those runs can't publish a document.
+ * Export refuses a Podman sandbox, messaging state that it can't verify, and a credentialed
+ * inference route over plain HTTP, such as the mock inference server. Those runs can't publish a
+ * document.
  */
 export function expectsExportRefusal(entry: RegistryEntry): boolean {
   const credentialOverHttp =
@@ -60,7 +61,7 @@ export function expectsExportRefusal(entry: RegistryEntry): boolean {
     entry.credentialEnv.length > 0 &&
     entry.endpointUrl?.toLowerCase().startsWith("http:") === true;
   return (
-    hasExportExcludedMessaging(entry) || entry.openshellDriver === "podman" || credentialOverHttp
+    hasUnverifiableMessaging(entry) || entry.openshellDriver === "podman" || credentialOverHttp
   );
 }
 
