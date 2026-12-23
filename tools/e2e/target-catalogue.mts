@@ -304,6 +304,7 @@ const PI_IMAGE_SOURCE_OWNING_PATHS = [
   "scripts/lib/entrypoint-env-wrapper.sh",
   "scripts/lib/patch-bundled-npm-ip-address.mts",
   "scripts/lib/patch-bundled-npm-undici.mts",
+  "scripts/lib/patch-bundled-npm-promzard.mts",
   "scripts/lib/patch-npm-archive-ingress.mts",
   "scripts/lib/npm-tar8-migration.mts",
   "scripts/lib/managed-tar8.mts",
@@ -539,7 +540,7 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
     environment: {
       ...nonInteractive,
       NEMOCLAW_E2E_INFERENCE_MODE: "public-nvidia",
-      NEMOCLAW_MODEL: "nvidia/nemotron-3-ultra-550b-a55b",
+      NEMOCLAW_MODEL: "nvidia/nemotron-3.5-super-vl-120b-a12b",
       OPENSHELL_GATEWAY: "nemoclaw",
     },
   }),
@@ -850,8 +851,11 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
       targetId: "deferred-onboarding",
       displayName: `Installation: ${displayName} onboards after credentials arrive`,
       agentRuntime: agent,
-      environmentOrInferenceEndpoint: "Ubuntu; deferred NVIDIA hosted inference onboarding",
-      profile: "nvidia-api",
+      environmentOrInferenceEndpoint:
+        agent === "langchain-deepagents-code"
+          ? "Ubuntu; deferred OpenRouter hosted inference onboarding"
+          : "Ubuntu; deferred NVIDIA hosted inference onboarding",
+      profile: agent === "langchain-deepagents-code" ? "nvidia-inference" : "nvidia-api",
       prAdvisorSelectable: true,
       testFile: "test/e2e/live/deferred-onboarding.test.ts",
       timeoutMinutes: 60,
